@@ -16,9 +16,9 @@ from datetime import datetime, timezone
 import pymysql
 
 try:
-    from app.mailer import MailError, send_mail
+    from app.mailer import MailError, relay_active, send_mail
 except ImportError:  # esecuzione diretta dalla cartella app/
-    from mailer import MailError, send_mail
+    from mailer import MailError, relay_active, send_mail
 
 
 ORDINE_GRAVITA = {"informational": 0, "warning": 1, "critical": 2}
@@ -409,7 +409,10 @@ def valuta_e_invia(db, server, verbose=True):
         # colonna, quindi ne apriamo uno a dizionario esplicitamente.
         with db.cursor(pymysql.cursors.DictCursor) as cur:
             impostazioni = leggi_impostazioni(cur)
-            if str(impostazioni.get("smtp_enabled") or "0") in ("0", "", "false"):
+            # Con l'invio delegato a un portale decide il portale se
+            # spedire: qui si valuta sempre.
+            if not relay_active() and \
+                    str(impostazioni.get("smtp_enabled") or "0") in ("0", "", "false"):
                 return 0
 
             regola = regola_per_server(cur, server["id"])

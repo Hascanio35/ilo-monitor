@@ -2922,12 +2922,14 @@ function alertsPage(data){
 
   return `<div class="pageToolbar">
     <div><h2>Avvisi email</h2>
-      <div class="sub">${attivo
+      <div class="sub">${data.relay
+        ? "Le email le invia il portale: qui si sceglie cosa segnalare, server per server"
+        : attivo
         ? "Invio attivo: le email partono appena l'evento viene rilevato"
         : "Invio disattivato: nessuna email verrà spedita"}</div></div>
   </div>
 
-  <div class="box"><div class="boxHead">Server di posta (SMTP)</div>
+  <div class="box"${data.relay ? ' style="display:none"' : ""}><div class="boxHead">Server di posta (SMTP)</div>
     <div class="boxBody">
       <div class="formGrid" style="padding:0;gap:12px">
         <label class="wide">

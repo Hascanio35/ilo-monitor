@@ -1,7 +1,11 @@
 """Invio delle email di avviso via SMTP autenticato."""
 
+import json
+import os
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
@@ -13,6 +17,38 @@ except ImportError:  # esecuzione diretta dalla cartella app/
 
 class MailError(Exception):
     """Errore di configurazione o di consegna, con messaggio leggibile."""
+
+
+# Invio delegato (facoltativo). Se sono impostate ILO_ALERT_RELAY_URL e
+# ILO_ALERT_RELAY_SECRET, gli avvisi non partono via SMTP da qui: vengono
+# passati a un altro programma (un portale che ha la sua posta), che li
+# manda ai suoi destinatari. Le regole su cosa segnalare restano quelle del
+# pannello: cambia solo chi spedisce.
+# Letti al momento dell'uso: il collector carica il file .env dopo aver
+# importato i moduli.
+def _relay_conf():
+    return (os.getenv("ILO_ALERT_RELAY_URL", "").strip(),
+            os.getenv("ILO_ALERT_RELAY_SECRET", "").strip())
+
+
+def relay_active():
+    return all(_relay_conf())
+
+
+def _relay(subject, body):
+    url, segreto = _relay_conf()
+    richiesta = urllib.request.Request(
+        url, method="POST",
+        data=json.dumps({"oggetto": subject, "testo": body}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-GM-Interno": segreto})
+    try:
+        with urllib.request.urlopen(richiesta, timeout=30) as risposta:
+            esito = json.loads(risposta.read() or b"{}")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise MailError(f"Portale degli avvisi non raggiungibile: {exc}") from exc
+    if not esito.get("inviato"):
+        raise MailError("Il portale non ha inviato l'avviso (posta disattivata o non riuscita)")
+    return ["portale"]
 
 
 def smtp_config(settings):
@@ -67,6 +103,8 @@ def smtp_config(settings):
 
 def send_mail(settings, subject, body, html=None):
     """Invia un messaggio. Solleva MailError con un messaggio leggibile."""
+    if relay_active():
+        return _relay(subject, body)
     cfg = smtp_config(settings)
 
     message = EmailMessage()

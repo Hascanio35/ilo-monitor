@@ -114,7 +114,7 @@ def oem(obj):
     """
     if not isinstance(obj, dict):
         return {}
-    block = obj.get("Oem", {})
+    block = (obj.get("Oem") or {})
     if not isinstance(block, dict):
         return {}
     for key in ("Hpe", "Hp"):
@@ -135,13 +135,22 @@ def members(collection):
     for key in ("Members", "Items"):
         value = collection.get(key)
         if isinstance(value, list):
-            return value
-    links = collection.get("links", {})
+            return voci(value)
+    links = (collection.get("links") or {})
     if isinstance(links, dict):
         value = links.get("Member")
         if isinstance(value, list):
-            return value
+            return voci(value)
     return []
+
+
+def voci(lista):
+    """Solo gli elementi validi di un elenco Redfish.
+
+    A server spento o in avvio l'iLO puo' mandare elenchi con elementi
+    null: si scartano invece di far fallire la raccolta.
+    """
+    return [x for x in (lista or []) if isinstance(x, dict)]
 
 
 def all_members(rf, uri, max_pages=50):
@@ -177,9 +186,9 @@ def all_members(rf, uri, max_pages=50):
             continue
 
         # Forma usata dalle versioni piu' vecchie.
-        next_page = payload.get("links", {})
+        next_page = (payload.get("links") or {})
         next_page = (
-            next_page.get("NextPage", {}) if isinstance(next_page, dict) else {}
+            (next_page.get("NextPage") or {}) if isinstance(next_page, dict) else {}
         )
         number = next_page.get("page") if isinstance(next_page, dict) else None
         if number and number != page:
@@ -544,9 +553,9 @@ def probe(ip, username, password):
     with Redfish(ip, username, password) as rf:
         system = rf.get("/Systems/1/")
         manager = rf.get("/Managers/1/")
-        status = system.get("Status", {})
-        cpu_summary = system.get("ProcessorSummary", {})
-        mem_summary = system.get("MemorySummary", {})
+        status = (system.get("Status") or {})
+        cpu_summary = (system.get("ProcessorSummary") or {})
+        mem_summary = (system.get("MemorySummary") or {})
         return {
             "hostname": system.get("HostName"),
             "manufacturer": system.get("Manufacturer"),
@@ -556,7 +565,7 @@ def probe(ip, username, password):
             "bios_version": system.get("BiosVersion"),
             "ilo_version": manager.get("Model"),
             "ilo_firmware": manager.get("FirmwareVersion"),
-            "ilo_license": (oem(manager).get("License", {}) or {}).get(
+            "ilo_license": (oem(manager).get("License") or {}).get(
                 "LicenseString"
             ),
             "overall_health": status.get("Health"),
@@ -704,16 +713,16 @@ def collect_server(server, db, verbose=True, full=False):
         system = rf.get("/Systems/1/")
         manager = rf.get("/Managers/1/")
 
-        status = system.get("Status", {})
-        cpu_summary = system.get("ProcessorSummary", {})
-        mem_summary = system.get("MemorySummary", {})
+        status = (system.get("Status") or {})
+        cpu_summary = (system.get("ProcessorSummary") or {})
+        mem_summary = (system.get("MemorySummary") or {})
         hpe_system = oem(system)
 
         # Il telaio non si chiama "1" su tutte le generazioni: lo
         # ricaviamo dai collegamenti del sistema, con "1" come ripiego.
         chassis_id = "1"
-        chassis_links = system.get("Links", {}).get("Chassis", [])
-        if chassis_links:
+        chassis_links = (system.get("Links") or {}).get("Chassis") or []
+        if chassis_links and isinstance(chassis_links[0], dict):
             uri = chassis_links[0].get("@odata.id", "")
             segment = str(uri).rstrip("/").rsplit("/", 1)[-1]
             if segment:
@@ -757,7 +766,7 @@ def collect_server(server, db, verbose=True, full=False):
                 status.get("State"),
                 system.get("PowerState"),
                 system.get("IndicatorLED"),
-                (oem(manager).get("License", {}) or {}).get("LicenseString"),
+                (oem(manager).get("License") or {}).get("LicenseString"),
                 parse_redfish_time(
                     hpe_system.get("PostDiscoveryCompleteTimeStamp")
                 ),
@@ -781,7 +790,7 @@ def collect_server(server, db, verbose=True, full=False):
         power = rf.try_get(f"/Chassis/{chassis_id}/Power/") or {}
 
         pc = {}
-        for item in power.get("PowerControl", []):
+        for item in (power.get("PowerControl") or []):
             if isinstance(item, dict):
                 pc = item
                 break
@@ -832,8 +841,8 @@ def collect_server(server, db, verbose=True, full=False):
             ),
         )
 
-        for index, psu in enumerate(power.get("PowerSupplies", []), start=1):
-            st = psu.get("Status", {})
+        for index, psu in enumerate(voci(power.get("PowerSupplies")), start=1):
+            st = (psu.get("Status") or {})
             cur.execute(
                 """
                 INSERT INTO power_supplies
@@ -861,7 +870,7 @@ def collect_server(server, db, verbose=True, full=False):
         # ---------- METRICHE DI SISTEMA ----------
         system_usage = system.get("SystemUsage")
         if not isinstance(system_usage, dict):
-            system_usage = hpe_system.get("SystemUsage", {})
+            system_usage = (hpe_system.get("SystemUsage") or {})
         if not isinstance(system_usage, dict):
             system_usage = {}
 
@@ -890,8 +899,8 @@ def collect_server(server, db, verbose=True, full=False):
         log("  [3/9] temperature e ventole")
         thermal = rf.try_get(f"/Chassis/{chassis_id}/Thermal/") or {}
 
-        for index, sensor in enumerate(thermal.get("Temperatures", []), start=1):
-            st = sensor.get("Status", {})
+        for index, sensor in enumerate(voci(thermal.get("Temperatures")), start=1):
+            st = (sensor.get("Status") or {})
             cur.execute(
                 """
                 INSERT INTO thermal_sensors
@@ -914,8 +923,8 @@ def collect_server(server, db, verbose=True, full=False):
                 ),
             )
 
-        for index, fan in enumerate(thermal.get("Fans", []), start=1):
-            st = fan.get("Status", {})
+        for index, fan in enumerate(voci(thermal.get("Fans")), start=1):
+            st = (fan.get("Status") or {})
             speed = fan.get("FanSpeedPercent")
             if isinstance(speed, dict):
                 speed = speed.get("SpeedPercent")
@@ -966,7 +975,7 @@ def collect_server(server, db, verbose=True, full=False):
                     cpu = rf.try_get(uri)
                     if not cpu:
                         continue
-                    st = cpu.get("Status", {})
+                    st = (cpu.get("Status") or {})
                     if str(st.get("State", "")).lower() == "absent":
                         continue
                     core_total += i(cpu.get("TotalCores")) or 0
@@ -1009,7 +1018,7 @@ def collect_server(server, db, verbose=True, full=False):
                     dimm = rf.try_get(uri)
                     if not dimm:
                         continue
-                    st = dimm.get("Status", {})
+                    st = (dimm.get("Status") or {})
                     allowed = dimm.get("AllowedSpeedsMHz") or []
                     speed = dimm.get("OperatingSpeedMhz")
                     if speed is None and allowed:
@@ -1062,7 +1071,7 @@ def collect_server(server, db, verbose=True, full=False):
                 if not storage:
                     continue
 
-                controller_uri = storage.get("Controllers", {}).get("@odata.id")
+                controller_uri = (storage.get("Controllers") or {}).get("@odata.id")
                 if controller_uri:
                     controllers = rf.try_get(controller_uri) or {}
                     for c_index, ref in enumerate(
@@ -1070,8 +1079,8 @@ def collect_server(server, db, verbose=True, full=False):
                         controller = rf.try_get(ref.get("@odata.id", ""))
                         if not controller:
                             continue
-                        st = controller.get("Status", {})
-                        cache = controller.get("CacheSummary", {})
+                        st = (controller.get("Status") or {})
+                        cache = (controller.get("CacheSummary") or {})
                         visti["ctrl"].add(chiave_controller(controller))
                         cur.execute(
                             """
@@ -1096,15 +1105,15 @@ def collect_server(server, db, verbose=True, full=False):
                         )
 
                 for d_index, drive_ref in enumerate(
-                        storage.get("Drives", []), start=1):
+                        voci(storage.get("Drives")), start=1):
                     drive_uri = drive_ref.get("@odata.id")
                     if not drive_uri:
                         continue
                     drive = rf.try_get(drive_uri)
                     if not drive:
                         continue
-                    st = drive.get("Status", {})
-                    location = drive.get("PhysicalLocation", {}).get(
+                    st = (drive.get("Status") or {})
+                    location = (drive.get("PhysicalLocation") or {}).get(
                         "PartLocation", {}
                     )
                     seriale = (drive.get("SerialNumber") or "").strip() or None
@@ -1152,7 +1161,7 @@ def collect_server(server, db, verbose=True, full=False):
                         ),
                     )
 
-                volumes_uri = storage.get("Volumes", {}).get("@odata.id")
+                volumes_uri = (storage.get("Volumes") or {}).get("@odata.id")
                 if volumes_uri:
                     volumes = rf.try_get(volumes_uri) or {}
                     for v_index, ref in enumerate(
@@ -1160,7 +1169,7 @@ def collect_server(server, db, verbose=True, full=False):
                         volume = rf.try_get(ref.get("@odata.id", ""))
                         if not volume:
                             continue
-                        st = volume.get("Status", {})
+                        st = (volume.get("Status") or {})
                         for ident in volume.get("Identifiers") or []:
                             if isinstance(ident, dict) and ident.get("DurableName"):
                                 visti["vol"].add(str(ident["DurableName"]).upper())
@@ -1200,12 +1209,18 @@ def collect_server(server, db, verbose=True, full=False):
             log("  [7/9] interfacce di rete")
             network = rf.try_get("/Systems/1/EthernetInterfaces/") or {}
             for n_index, member in enumerate(members(network), start=1):
-                interface = rf.try_get(member.get("@odata.id", ""))
-                if not interface:
+                if not isinstance(member, dict):
                     continue
-                st = interface.get("Status", {})
-                addresses = interface.get("IPv4Addresses", [])
-                ipv4 = addresses[0].get("Address") if addresses else None
+                interface = rf.try_get(member.get("@odata.id", ""))
+                if not isinstance(interface, dict):
+                    continue
+                # A server spento o in avvio l'iLO manda le schede di rete
+                # con Status e indirizzi a null: si salvano cosi' come sono
+                # invece di far fallire tutta la raccolta.
+                st = interface.get("Status") or {}
+                addresses = interface.get("IPv4Addresses") or []
+                primo = addresses[0] if addresses else None
+                ipv4 = primo.get("Address") if isinstance(primo, dict) else None
                 cur.execute(
                     """
                     INSERT INTO network_interfaces
@@ -1447,13 +1462,13 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
             drive = rf.try_get(d_ref.get("@odata.id", ""))
             if not drive:
                 continue
-            dst = drive.get("Status", {})
+            dst = (drive.get("Status") or {})
             seriale = (drive.get("SerialNumber") or "").strip() or None
             # Stesso disco gia' letto dal percorso standard: si salta.
             # Senza seriale non si puo' sapere, e si preferisce un
             # possibile doppione a un disco reale che sparisce.
             if seriale and seriale.upper() in visti["disco"]:
-                da_completare = visti.get("senza_vita", {}).pop(seriale.upper(), None)
+                da_completare = (visti.get("senza_vita") or {}).pop(seriale.upper(), None)
                 vita_ss = life_left(
                     drive.get("SSDEnduranceUtilizationPercentage"), consumed=True)
                 if da_completare and vita_ss is not None:
@@ -1485,7 +1500,7 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
                     drive.get("Location"),
                     None,
                     drive.get("Model"),
-                    drive.get("FirmwareVersion", {}).get("Current", {})
+                    ((drive.get("FirmwareVersion") or {}).get("Current") or {})
                     .get("VersionString")
                     if isinstance(drive.get("FirmwareVersion"), dict)
                     else None,
@@ -1522,7 +1537,7 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
         if not controller:
             continue
 
-        st = controller.get("Status", {})
+        st = (controller.get("Status") or {})
         controller_id = "ss-" + member_key(controller, c_index, "ctrl")
         chiave = chiave_controller(controller)
         controller_nuovo = chiave not in visti["ctrl"]
@@ -1543,8 +1558,8 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
                     controller_id,
                     controller.get("Manufacturer"),
                     controller.get("Model"),
-                    (controller.get("FirmwareVersion", {}) or {})
-                    .get("Current", {})
+                    ((controller.get("FirmwareVersion") or {})
+                     .get("Current") or {})
                     .get("VersionString")
                     if isinstance(controller.get("FirmwareVersion"), dict)
                     else controller.get("FirmwareVersion"),
@@ -1563,7 +1578,7 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
             volume = rf.try_get(v_ref.get("@odata.id", ""))
             if not volume:
                 continue
-            vst = volume.get("Status", {})
+            vst = (volume.get("Status") or {})
             raid = volume.get("Raid")
             uid = str(volume.get("VolumeUniqueIdentifier") or "").strip()
             capacita = mib_to_bytes(volume.get("CapacityMiB"))
@@ -1681,7 +1696,7 @@ def collect_logs(rf, cur, server_id, log):
                 continue
 
             imported = 0
-            for index, entry in enumerate(entries, start=1):
+            for index, entry in enumerate(voci(entries), start=1):
                 # Alcune generazioni restituiscono solo i riferimenti:
                 # in quel caso la voce va letta singolarmente.
                 if "Message" not in entry and "Created" not in entry:
@@ -2220,9 +2235,13 @@ def main():
                 result = collect_one(args.server, full=args.full)
                 return 0 if result["status"] == "OK" else 1
 
-            results = collect_all(full=args.full)
+            # Un server che non risponde ha gia' il suo avviso: il giro e'
+            # riuscito lo stesso, e un codice 1 farebbe risultare fallita
+            # l'unita' systemd. Esce con 1 solo un errore del giro intero
+            # (database, configurazione), che arriva qui come eccezione.
+            collect_all(full=args.full)
             purge_old_data()
-            return 0 if all(r["status"] == "OK" for r in results) else 1
+            return 0
     finally:
         if handle:
             sys.stdout = original

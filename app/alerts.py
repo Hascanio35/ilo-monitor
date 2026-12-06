@@ -128,6 +128,28 @@ def stato_sano(valore):
     return str(valore or "").strip().lower() in ("ok", "enabled", "")
 
 
+# Stati Redfish in cui il componente c'e' ma la sua lettura non e'
+# disponibile: per esempio UnavailableOffline mentre il server si riavvia.
+SENZA_LETTURA = {
+    "unavailableoffline", "standbyoffline", "starting", "intest",
+    "updating", "deferring", "quiesced",
+}
+
+
+def da_saltare(componente):
+    """Vero per un alloggiamento vuoto o per un componente senza lettura.
+
+    Un alloggiamento vuoto non e' un guasto. Un componente in uno degli
+    stati SENZA_LETTURA e senza valore di salute non si valuta: si tiene
+    lo stato precedente, cosi' un riavvio non manda ne' l'avviso ne' il
+    «tornato a OK». Se invece l'iLO da' una salute, si valuta come sempre.
+    """
+    stato = str(componente.get("state") or "").strip().lower()
+    if stato == "absent":
+        return True
+    return stato in SENZA_LETTURA and not componente.get("health")
+
+
 def controlla_componenti(cur, server_id, regola, soglie):
     """Confronta lo stato attuale dei componenti con quello noto.
 
@@ -211,9 +233,7 @@ def controlla_componenti(cur, server_id, regola, soglie):
             (server_id, server_id),
         )
         for psu in cur.fetchall():
-            # Alloggiamento vuoto: non e' un guasto, e una ventola o un
-            # alimentatore che non c'e' non deve generare email.
-            if str(psu.get("state") or "").lower() == "absent":
+            if da_saltare(psu):
                 continue
             confronta(
                 "psu", str(psu["psu_id"]),
@@ -231,7 +251,7 @@ def controlla_componenti(cur, server_id, regola, soglie):
             (server_id, server_id),
         )
         for fan in cur.fetchall():
-            if str(fan.get("state") or "").lower() == "absent":
+            if da_saltare(fan):
                 continue
             confronta(
                 "fan", str(fan["fan_id"]),

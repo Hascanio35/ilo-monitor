@@ -289,33 +289,43 @@ def controlla_componenti(cur, server_id, regola, soglie):
 
 
 def controlla_raggiungibilita(cur, server, regola):
-    """Avvisa quando un server smette di rispondere, e quando torna."""
+    """Avvisa quando un server smette di rispondere, e quando torna.
+
+    Un solo giro fallito (un timeout isolato dell'iLO) non basta: il primo
+    errore si annota come «primo errore» senza avvisi, e il critico parte
+    solo se anche il giro successivo fallisce. Se invece il server torna a
+    rispondere dopo un solo errore, non si manda niente.
+    """
     if not regola["alert_unreachable"]:
         return []
 
     server_id = server["id"]
-    stato = "non raggiungibile" if server.get(
-        "last_collect_status"
-    ) == "ERROR" else "raggiungibile"
-
+    errore = server.get("last_collect_status") == "ERROR"
     precedente = stato_precedente(cur, server_id, "reach", "server")
+
+    if errore:
+        if precedente in ("primo errore", "non raggiungibile"):
+            stato = "non raggiungibile"
+        else:
+            stato = "primo errore"
+    else:
+        stato = "raggiungibile"
     salva_stato(cur, server_id, "reach", "server", stato)
 
-    if precedente is None or precedente == stato:
-        return []
-
-    if stato == "non raggiungibile":
+    if stato == "non raggiungibile" and precedente == "primo errore":
         return [{
             "categoria": "other",
             "gravita": "Critical",
             "titolo": "Il server non risponde alla raccolta",
             "dettaglio": server.get("last_error") or "",
         }]
-    return [{
-        "categoria": "other",
-        "gravita": "Informational",
-        "titolo": "Il server risponde di nuovo",
-    }]
+    if stato == "raggiungibile" and precedente == "non raggiungibile":
+        return [{
+            "categoria": "other",
+            "gravita": "Informational",
+            "titolo": "Il server risponde di nuovo",
+        }]
+    return []
 
 
 # ================================================================

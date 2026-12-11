@@ -30,7 +30,9 @@ from collections import deque
 from datetime import datetime, timezone
 
 from app.crypto_util import decrypt
-from app.redfish_collector import SEVERITY_MAP, f, now, read_setting, watt
+from app.redfish_collector import (
+    SEVERITY_MAP, f, now, read_setting, salva_scarto, scarto_orologio, watt,
+)
 
 TIMEOUT = 30
 
@@ -487,7 +489,15 @@ def collect_server(server, db, verbose=True, full=False):
 
         log("  [1/3] stato e sensori")
         sistema = bmc.get(bmc.sistema)
-        manager = (bmc.try_get(bmc.manager) if bmc.manager else None) or {}
+        percorso_manager = bmc.manager
+        prima = now()
+        manager = (bmc.try_get(percorso_manager) if percorso_manager
+                   else None) or {}
+        # Ora della scheda: Redfish standard la mette in Managers/<id>.
+        # Le schede che non la danno si saltano senza errori.
+        scarto = scarto_orologio(manager.get("DateTime"), prima, now())
+        if scarto is not None:
+            salva_scarto(cur, server_id, scarto)
         stato = sistema.get("Status") or {}
         salute = stato.get("HealthRollup") or stato.get("Health")
         cur.execute(

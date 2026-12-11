@@ -43,6 +43,15 @@ app = FastAPI(title="HPE iLO Monitor", version="2.1")
 
 SESSION_COOKIE = "ilo_session"
 
+# Accesso delegato a un reverse proxy fidato (facoltativo). Se e' impostato
+# ILO_PROXY_AUTH_SECRET, una richiesta che porta lo stesso valore in
+# X-Proxy-Auth viene considerata gia' autenticata dal proxy, con il nome
+# utente di X-Proxy-User. Serve a mettere il pannello dietro un portale con
+# il suo accesso. Il proxy DEVE sovrascrivere queste due intestazioni su
+# tutte le richieste che inoltra, e il pannello non deve essere raggiungibile
+# senza passare dal proxy.
+PROXY_AUTH_SECRET = os.getenv("ILO_PROXY_AUTH_SECRET", "").strip()
+
 # Percorsi raggiungibili senza aver effettuato l'accesso. Tutto il
 # resto passa dal controllo: e' piu' sicuro elencare le eccezioni che
 # ricordarsi di proteggere ogni nuovo endpoint.
@@ -307,6 +316,14 @@ async def require_login(request: Request, call_next):
             or path.startswith("/icons/")):
         return await call_next(request)
 
+    if PROXY_AUTH_SECRET:
+        dato = request.headers.get("x-proxy-auth") or ""
+        if dato and secrets.compare_digest(dato.encode(), PROXY_AUTH_SECRET.encode()):
+            nome = (request.headers.get("x-proxy-user") or "proxy").strip()[:100]
+            request.state.user = {"id": None, "username": nome, "full_name": nome,
+                                  "must_change_password": 0}
+            return await call_next(request)
+
     user = lookup_session(request.cookies.get(SESSION_COOKIE))
     if not user:
         if path.startswith("/api/"):
@@ -550,6 +567,7 @@ class AlertRuleIn(BaseModel):
     alert_drives: Optional[bool] = None
     alert_psu_fans: Optional[bool] = None
     alert_unreachable: Optional[bool] = None
+    alert_clock: Optional[bool] = None
     apply_to_all: Optional[bool] = False
 
 
@@ -2519,7 +2537,7 @@ CAMPI_REGOLA = [
     "enabled", "cat_storage", "cat_fans", "cat_thermal", "cat_power",
     "cat_memory", "cat_cpu", "cat_network", "cat_other",
     "alert_temperature", "alert_drives", "alert_psu_fans",
-    "alert_unreachable",
+    "alert_unreachable", "alert_clock",
 ]
 
 SEVERITA_AMMESSE = {"Informational", "Warning", "Critical"}
@@ -2559,6 +2577,7 @@ def read_alerts():
                     COALESCE(a.alert_drives, 1) AS alert_drives,
                     COALESCE(a.alert_psu_fans, 1) AS alert_psu_fans,
                     COALESCE(a.alert_unreachable, 1) AS alert_unreachable,
+                    COALESCE(a.alert_clock, 1) AS alert_clock,
                     a.last_alert_at,
                     (a.server_id IS NOT NULL) AS configurato
                 FROM servers s
@@ -2592,6 +2611,8 @@ def read_alerts():
                         # soltanto se ce n'e' una salvata.
                         "has_password": bool(valori.get("smtp_password_enc")),
                     },
+                    # Invio delegato a un portale: la posta si configura li'.
+                    "relay": mailer.relay_active(),
                     "rules": regole,
                     "recent": invii,
                 },

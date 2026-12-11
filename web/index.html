@@ -1588,6 +1588,8 @@ function overviewTab(d){
         <tr><td>BIOS</td><td>${esc(s.bios_version || "—")}</td></tr>
         <tr><td>Hostname</td><td>${esc(s.hostname || "—")}</td></tr>
         ${s.host_os ? `<tr><td>Sistema operativo</td><td>${esc(s.host_os)}</td></tr>` : ""}
+        ${s.clock_drift_s != null ? `<tr><td>Orologio scheda</td><td>${
+          s.clock_drift_s > 0 ? "+" : ""}${esc(s.clock_drift_s)} s rispetto al pannello</td></tr>` : ""}
         <tr><td>Ultima raccolta</td><td>${relative(s.last_collect_at)}</td></tr>
       </table></div>
     </div>
@@ -2912,7 +2914,8 @@ const CONTROLLI_STATO = [
   ["alert_temperature", "Soglie di temperatura superate"],
   ["alert_drives", "Dischi con guasto previsto o vita bassa"],
   ["alert_psu_fans", "Alimentatore o ventola in avaria"],
-  ["alert_unreachable", "Server che non risponde alla raccolta"]
+  ["alert_unreachable", "Server che non risponde alla raccolta"],
+  ["alert_clock", "Ora della scheda non sincronizzata (NTP) o sfasata"]
 ];
 
 function alertsPage(data){
@@ -2922,12 +2925,14 @@ function alertsPage(data){
 
   return `<div class="pageToolbar">
     <div><h2>Avvisi email</h2>
-      <div class="sub">${attivo
+      <div class="sub">${data.relay
+        ? "Le email le invia il portale: qui si sceglie cosa segnalare, server per server"
+        : attivo
         ? "Invio attivo: le email partono appena l'evento viene rilevato"
         : "Invio disattivato: nessuna email verrà spedita"}</div></div>
   </div>
 
-  <div class="box"><div class="boxHead">Server di posta (SMTP)</div>
+  <div class="box"${data.relay ? ' style="display:none"' : ""}><div class="boxHead">Server di posta (SMTP)</div>
     <div class="boxBody">
       <div class="formGrid" style="padding:0;gap:12px">
         <label class="wide">

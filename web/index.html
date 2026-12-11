@@ -1588,6 +1588,8 @@ function overviewTab(d){
         <tr><td>BIOS</td><td>${esc(s.bios_version || "—")}</td></tr>
         <tr><td>Hostname</td><td>${esc(s.hostname || "—")}</td></tr>
         ${s.host_os ? `<tr><td>Sistema operativo</td><td>${esc(s.host_os)}</td></tr>` : ""}
+        ${s.clock_drift_s != null ? `<tr><td>Orologio scheda</td><td>${
+          s.clock_drift_s > 0 ? "+" : ""}${esc(s.clock_drift_s)} s rispetto al pannello</td></tr>` : ""}
         <tr><td>Ultima raccolta</td><td>${relative(s.last_collect_at)}</td></tr>
       </table></div>
     </div>
@@ -2912,7 +2914,8 @@ const CONTROLLI_STATO = [
   ["alert_temperature", "Soglie di temperatura superate"],
   ["alert_drives", "Dischi con guasto previsto o vita bassa"],
   ["alert_psu_fans", "Alimentatore o ventola in avaria"],
-  ["alert_unreachable", "Server che non risponde alla raccolta"]
+  ["alert_unreachable", "Server che non risponde alla raccolta"],
+  ["alert_clock", "Ora della scheda non sincronizzata (NTP) o sfasata"]
 ];
 
 function alertsPage(data){

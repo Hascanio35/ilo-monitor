@@ -567,6 +567,7 @@ class AlertRuleIn(BaseModel):
     alert_drives: Optional[bool] = None
     alert_psu_fans: Optional[bool] = None
     alert_unreachable: Optional[bool] = None
+    alert_clock: Optional[bool] = None
     apply_to_all: Optional[bool] = False
 
 
@@ -2536,7 +2537,7 @@ CAMPI_REGOLA = [
     "enabled", "cat_storage", "cat_fans", "cat_thermal", "cat_power",
     "cat_memory", "cat_cpu", "cat_network", "cat_other",
     "alert_temperature", "alert_drives", "alert_psu_fans",
-    "alert_unreachable",
+    "alert_unreachable", "alert_clock",
 ]
 
 SEVERITA_AMMESSE = {"Informational", "Warning", "Critical"}
@@ -2576,6 +2577,7 @@ def read_alerts():
                     COALESCE(a.alert_drives, 1) AS alert_drives,
                     COALESCE(a.alert_psu_fans, 1) AS alert_psu_fans,
                     COALESCE(a.alert_unreachable, 1) AS alert_unreachable,
+                    COALESCE(a.alert_clock, 1) AS alert_clock,
                     a.last_alert_at,
                     (a.server_id IS NOT NULL) AS configurato
                 FROM servers s

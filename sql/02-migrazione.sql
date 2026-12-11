@@ -142,6 +142,12 @@ CALL add_column_if_missing('servers', 'wol_note',
 -- Esito della lettura dei sensori da parte dello script Windows.
 CALL add_column_if_missing('servers', 'agent_sensors_note',
     '`agent_sensors_note` VARCHAR(255) NULL');
+-- Scarto dell'orologio della scheda di gestione rispetto al pannello
+-- (secondi, positivo = scheda avanti), e quando e' stato misurato.
+CALL add_column_if_missing('servers', 'clock_drift_s',
+    '`clock_drift_s` INT NULL');
+CALL add_column_if_missing('servers', 'clock_checked_at',
+    '`clock_checked_at` DATETIME NULL');
 
 DROP PROCEDURE IF EXISTS add_column_if_missing;
 
@@ -291,10 +297,16 @@ CREATE TABLE IF NOT EXISTS server_alerts (
     alert_drives TINYINT(1) NOT NULL DEFAULT 1,
     alert_psu_fans TINYINT(1) NOT NULL DEFAULT 1,
     alert_unreachable TINYINT(1) NOT NULL DEFAULT 1,
+    -- Orologio: sincronizzazione NTP fallita o scarto oltre soglia.
+    alert_clock TINYINT(1) NOT NULL DEFAULT 1,
 
     last_alert_at DATETIME NULL,
     FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+ALTER TABLE server_alerts
+    ADD COLUMN IF NOT EXISTS alert_clock TINYINT(1) NOT NULL DEFAULT 1
+    AFTER alert_unreachable;
 
 -- Stato noto dei componenti, per accorgersi dei cambiamenti senza
 -- rimandare la stessa email a ogni raccolta.
@@ -351,7 +363,9 @@ INSERT INTO settings (setting_key, setting_value) VALUES
     ('smtp_from', ''),
     ('smtp_to', ''),
     ('smtp_timeout', '20'),
-    ('alert_max_per_run', '10')
+    ('alert_max_per_run', '10'),
+    ('clock_drift_max_seconds', '180'),
+    ('ntp_quiet_minutes', '180')
 ON DUPLICATE KEY UPDATE setting_key = setting_key;
 
 -- ------------------------------------------------------------

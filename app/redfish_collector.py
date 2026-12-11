@@ -711,7 +711,11 @@ def collect_server(server, db, verbose=True, full=False):
         log("  [1/9] sistema e manager")
         root = rf.get("/")
         system = rf.get("/Systems/1/")
+        prima = now()
         manager = rf.get("/Managers/1/")
+        dopo = now()
+        misura_orologio(rf, cur, server_id, manager, prima, dopo,
+                        fare_inventario, log)
 
         status = (system.get("Status") or {})
         cpu_summary = (system.get("ProcessorSummary") or {})
@@ -1653,6 +1657,73 @@ def collect_smart_storage(rf, cur, server_id, collected, log, visti=None):
         log(f"    SmartStorage: vita residua recuperata per {vite} SSD")
 
 
+def scarto_orologio(valore, prima, dopo):
+    """Secondi di differenza fra l'ora della scheda e quella del pannello.
+
+    `valore` e' il DateTime Redfish (ISO 8601 con fuso); `prima` e `dopo`
+    sono gli istanti UTC fra cui e' stata fatta la richiesta: si confronta
+    con il punto di mezzo. Positivo = scheda avanti. None se il valore
+    manca o non ha il fuso (senza fuso non si sa con cosa confrontarlo).
+    """
+    if not valore or not isinstance(valore, str):
+        return None
+    testo = valore.strip()
+    if testo.endswith(("Z", "z")):
+        testo = testo[:-1] + "+00:00"
+    try:
+        istante = datetime.fromisoformat(testo)
+    except ValueError:
+        return None
+    if istante.tzinfo is None:
+        return None
+    istante = istante.astimezone(timezone.utc).replace(tzinfo=None)
+    meta = prima + (dopo - prima) / 2
+    scarto = int(round((istante - meta).total_seconds()))
+    # Un orologio azzerato (1970, 1900...) resta un errore enorme, ma deve
+    # stare nella colonna INT.
+    return max(min(scarto, 2_000_000_000), -2_000_000_000)
+
+
+def salva_scarto(cur, server_id, scarto):
+    """Registra lo scarto misurato. Un errore qui non ferma la raccolta."""
+    try:
+        cur.execute(
+            "UPDATE servers SET clock_drift_s=%s, clock_checked_at=%s "
+            "WHERE id=%s",
+            (scarto, now(), server_id),
+        )
+    except Exception as exc:
+        print(f"    scarto dell'orologio non salvato: {exc}")
+
+
+def misura_orologio(rf, cur, server_id, manager, prima, dopo, fare_inventario,
+                    log):
+    """Scarto dell'orologio dell'iLO rispetto al pannello.
+
+    iLO 5 e 6 mettono l'ora (UTC) direttamente in Managers/1, che si legge
+    comunque a ogni giro. iLO 4 la espone solo nella risorsa OEM DateTime:
+    quella costa una richiesta in piu' e si legge con l'inventario. Se la
+    scheda non da' l'ora non si registra niente, senza errori.
+    """
+    scarto = scarto_orologio(manager.get("DateTime"), prima, dopo)
+    if scarto is None and fare_inventario:
+        estensione = oem(manager)
+        collegamenti = (estensione.get("Links") or estensione.get("links")
+                        or {})
+        servizio = collegamenti.get("DateTimeService") or {}
+        uri = servizio.get("@odata.id") or servizio.get("href")
+        if uri:
+            prima = now()
+            dati = rf.try_get(uri, quiet=True) or {}
+            dopo = now()
+            scarto = scarto_orologio(dati.get("DateTime"), prima, dopo)
+    if scarto is None:
+        return
+    salva_scarto(cur, server_id, scarto)
+    if abs(scarto) >= 60:
+        log(f"    orologio dell'iLO: scarto di {scarto:+d} s")
+
+
 def read_setting(cur, key, default):
     try:
         cur.execute(
@@ -2083,6 +2154,7 @@ def dump_server(server_id, path):
         "/",
         "/Systems/1/",
         "/Managers/1/",
+        "/Managers/1/DateTime/",
         "/Chassis/1/",
         "/Chassis/1/Power/",
         "/Chassis/1/Thermal/",
